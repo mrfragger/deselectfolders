@@ -8,21 +8,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     var cancelMenuItem: NSMenuItem!
     var sortMenuItems: [CopySortMode: NSMenuItem] = [:]
     var sizeMenuItems: [CopySizeMode: NSMenuItem] = [:]
-    var durationsOffItem: NSMenuItem!
-    var durationsOnItem: NSMenuItem!
+    var fileCountItem: NSMenuItem!
+    var durationsItem: NSMenuItem!
     var openInTextEditItem: NSMenuItem!
     var hotKeyRefFolders: EventHotKeyRef?
     var hotKeyRefExtensions: EventHotKeyRef?
     var hotKeyRefZip: EventHotKeyRef?
     var hotKeyRefInvert: EventHotKeyRef?
     var hotKeyRefCopyNames: EventHotKeyRef?
-    var hotKeyRefNewFile: EventHotKeyRef?
     let hotKeyIDFolders = EventHotKeyID(signature: OSType(0x44534C46), id: 1)    // ⌃⇧↑
     let hotKeyIDExtensions = EventHotKeyID(signature: OSType(0x44534C46), id: 2) // ⌃⇧↓
     let hotKeyIDZip = EventHotKeyID(signature: OSType(0x44534C46), id: 3)        // ⌃⇧→
     let hotKeyIDInvert = EventHotKeyID(signature: OSType(0x44534C46), id: 4)     // ⌃⇧←
     let hotKeyIDCopyNames = EventHotKeyID(signature: OSType(0x44534C46), id: 5)  // ⌃⇧C
-    let hotKeyIDNewFile = EventHotKeyID(signature: OSType(0x44534C46), id: 7)    // ⌃⇧⌥N
 
 
     let defaults = UserDefaults.standard
@@ -39,7 +37,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if let ref = hotKeyRefZip {UnregisterEventHotKey(ref)}
         if let ref = hotKeyRefInvert {UnregisterEventHotKey(ref)}
         if let ref = hotKeyRefCopyNames {UnregisterEventHotKey(ref)}
-        if let ref = hotKeyRefNewFile {UnregisterEventHotKey(ref)}
     }
 
 
@@ -61,27 +58,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(cancelMenuItem)
 
         menu.addItem(NSMenuItem(title: "Deselect Folders  ⌃⇧↑", action: #selector(runDeselectFolders), keyEquivalent: ""))
-        menu.addItem(NSMenuItem(title: "Deselect by Extension  ⌃⇧↓", action: #selector(runDeselectExtensions), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Select by Extension  ⌃⇧↓", action: #selector(runSelectExtensions), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Invert Selection  ⌃⇧←", action: #selector(runInvertSelection), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Edit Extensions…", action: #selector(editExtensions), keyEquivalent: ""))
         menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: "Zip Selected Folders (no hidden Mac files) ⌃⇧→", action: #selector(runZipFolder), keyEquivalent: ""))
-        menu.addItem(NSMenuItem(title: "New Empty Text File  ⌃⇧⌥N", action: #selector(runNewFile), keyEquivalent: ""))
         menu.addItem(NSMenuItem.separator())
-        menu.addItem(NSMenuItem.separator())
-        let sortHeader = NSMenuItem(title: "Sort Copy Filenames", action: nil, keyEquivalent: "")
-        sortHeader.isEnabled = false
-        menu.addItem(sortHeader)
-
         let sortOptions: [(CopySortMode, String)] = [
             (.abc, "Sort: ABC"),
             (.descending, "Sort ↓ (largest / longest first)"),
-            (.ascending, "Sort ↑ (smallest / shortest first)")
+            (.ascending, "Sort ↑ (smallest / shortest first)"),
+            (.fileCount, "Sort by Folder File Count")
         ]
         for (mode, title) in sortOptions {
             let item = NSMenuItem(title: title, action: #selector(setSortMode(_:)), keyEquivalent: "")
             item.representedObject = mode.rawValue
-            item.indentationLevel = 1
             sortMenuItems[mode] = item
             menu.addItem(item)
         }
@@ -90,9 +81,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         openInTextEditItem.state = UserDefaults.standard.bool(forKey: "openInTextEdit") ? .on : .off
         menu.addItem(openInTextEditItem)
         menu.addItem(NSMenuItem.separator())
+        menu.addItem(NSMenuItem(title: "Write Selected Folders to Finder Comments", action: #selector(runWriteComments), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Clear Selected Folders Finder Comments", action: #selector(runClearComments), keyEquivalent: ""))
+        menu.addItem(NSMenuItem.separator())
 
         // Copy Filenames (single action, with checkable options)
-        menu.addItem(NSMenuItem(title: "Copy Filenames:  Sizes, Media Durations  ⌃⇧C", action: #selector(runCopyNames), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Copy Filenames:  Sizes, File Count, Media Durations  ⌃⇧C", action: #selector(runCopyNames), keyEquivalent: ""))
 
         let sizeOptions: [(CopySizeMode, String)] = [
             (.none, "No Sizes"),
@@ -108,12 +102,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         menu.addItem(NSMenuItem.separator())
 
-        durationsOffItem = NSMenuItem(title: "No Media Durations", action: #selector(setDurationsOff), keyEquivalent: "")
-        durationsOffItem.indentationLevel = 1
-        menu.addItem(durationsOffItem)
-        durationsOnItem = NSMenuItem(title: "Media Durations", action: #selector(setDurationsOn), keyEquivalent: "")
-        durationsOnItem.indentationLevel = 1
-        menu.addItem(durationsOnItem)
+        fileCountItem = NSMenuItem(title: "Folder File Count", action: #selector(toggleFileCount), keyEquivalent: "")
+        fileCountItem.indentationLevel = 1
+        menu.addItem(fileCountItem)
+        menu.addItem(NSMenuItem.separator())
+
+        durationsItem = NSMenuItem(title: "Media Durations", action: #selector(toggleDurations), keyEquivalent: "")
+        durationsItem.indentationLevel = 1
+        menu.addItem(durationsItem)
         updateCopyChecks()
 
         let ffmpegNote = NSMenuItem(title: "(brew install ffmpeg for Media Durations)", action: nil, keyEquivalent: "")
@@ -169,15 +165,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             case 1:
                 appDelegate.runDeselectFolders()
             case 2:
-                appDelegate.runDeselectExtensions()
+                appDelegate.runSelectExtensions()
             case 3:
                 appDelegate.runZipFolder()
             case 4:
                 appDelegate.runInvertSelection()
             case 5:
                 appDelegate.runCopyNames()
-            case 7:
-                appDelegate.runNewFile()
             default:
                 break
             }
@@ -189,7 +183,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         RegisterEventHotKey(UInt32(kVK_RightArrow), UInt32(controlKey | shiftKey), hotKeyIDZip, GetApplicationEventTarget(), 0, &hotKeyRefZip)
         RegisterEventHotKey(UInt32(kVK_LeftArrow), UInt32(controlKey | shiftKey), hotKeyIDInvert, GetApplicationEventTarget(), 0, &hotKeyRefInvert)
         RegisterEventHotKey(UInt32(kVK_ANSI_C), UInt32(controlKey | shiftKey), hotKeyIDCopyNames, GetApplicationEventTarget(), 0, &hotKeyRefCopyNames)
-        RegisterEventHotKey(UInt32(kVK_ANSI_N), UInt32(controlKey | shiftKey | optionKey), hotKeyIDNewFile, GetApplicationEventTarget(), 0, &hotKeyRefNewFile)
     }
 
 
@@ -197,8 +190,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         deselectFolders()
     }
 
-    @objc func runDeselectExtensions() {
-        deselectByExtension(getSavedExtensions())
+    @objc func runSelectExtensions() {
+        selectByExtension(getSavedExtensions())
     }
 
     @objc func runInvertSelection() {
@@ -206,15 +199,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func runCopyNames() {
-        copyFilenames(sizeMode: currentSizeMode(), includeDurations: currentIncludeDurations())
+        copyFilenames(sizeMode: currentSizeMode(), includeDurations: currentIncludeDurations(), includeFileCount: currentIncludeFileCount())
+    }
+
+    @objc func runWriteComments() {
+        writeFinderComments(includeDurations: currentIncludeDurations(), includeFileCount: currentIncludeFileCount())
+    }
+
+    @objc func runClearComments() {
+        clearFinderComments()
     }
 
     @objc func runZipFolder() {
         zipSelectedFolders()
-    }
-
-    @objc func runNewFile() {
-        createNewTextFile()
     }
 
     @objc func setSortMode(_ sender: NSMenuItem) {
@@ -238,13 +235,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    @objc func setDurationsOff() {
-        UserDefaults.standard.set(false, forKey: "copyDurations")
+    @objc func toggleFileCount() {
+        UserDefaults.standard.set(!currentIncludeFileCount(), forKey: "copyFileCount")
         updateCopyChecks()
     }
 
-    @objc func setDurationsOn() {
-        UserDefaults.standard.set(true, forKey: "copyDurations")
+    @objc func toggleDurations() {
+        UserDefaults.standard.set(!currentIncludeDurations(), forKey: "copyDurations")
         updateCopyChecks()
     }
 
@@ -253,9 +250,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         for (mode, item) in sizeMenuItems {
             item.state = (mode == size) ? .on : .off
         }
-        let on = currentIncludeDurations()
-        durationsOffItem.state = on ? .off : .on
-        durationsOnItem.state = on ? .on : .off
+        fileCountItem.state = currentIncludeFileCount() ? .on : .off
+        durationsItem.state = currentIncludeDurations() ? .on : .off
     }
 
     @objc func toggleOpenInTextEdit() {
@@ -400,7 +396,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func editExtensions() {
         let alert = NSAlert()
-        alert.messageText = "File Extensions to Deselect"
+        alert.messageText = "File Extensions to Select"
         alert.informativeText = "Comma-separated, no dots (e.g. jpg, pdf, png)"
         let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
         input.stringValue = defaults.string(forKey: extensionsKey) ?? "jpg, pdf"
@@ -463,7 +459,7 @@ func deselectFolders() {
 }
 
 
-func deselectByExtension(_ extensions: [String]) {
+func selectByExtension(_ extensions: [String]) {
     guard AXIsProcessTrusted() else {
         showAccessibilityAlert()
         return
@@ -486,17 +482,18 @@ func deselectByExtension(_ extensions: [String]) {
     AXUIElementCopyAttributeValue(outline, kAXRowsAttribute as CFString, &rowsValue)
     guard let rows = rowsValue as? [AXUIElement] else { return }
 
-    for row in rows {
-        var selectedValue: CFTypeRef?
-        AXUIElementCopyAttributeValue(row, kAXSelectedAttribute as CFString, &selectedValue)
-        guard (selectedValue as? Bool) ?? false else { continue }
-
-        guard let name = getRowName(row), let ext = fileExtension(of: name) else { continue }
-
-        if extensions.contains(ext) {
-            AXUIElementSetAttributeValue(row, kAXSelectedAttribute as CFString, false as CFTypeRef)
-        }
+    // Replace the selection with every listed file that has a matching extension
+    let matches = rows.filter { row in
+        guard let name = getRowName(row), let ext = fileExtension(of: name) else { return false }
+        return extensions.contains(ext) && !isFolder(row)
     }
+
+    guard !matches.isEmpty else {
+        NSSound.beep()
+        return
+    }
+
+    AXUIElementSetAttributeValue(outline, kAXSelectedRowsAttribute as CFString, matches as CFTypeRef)
 }
 
 func invertSelection() {
@@ -843,6 +840,26 @@ func formatSize(_ bytes: UInt64, decimal: Bool = false) -> String {
     return "\(bytes)B"
 }
 
+/// Recursive count of visible files inside a folder, or nil if the URL isn't a folder.
+func folderFileCount(of url: URL) -> Int? {
+    var isDir: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else { return nil }
+
+    guard let enumerator = FileManager.default.enumerator(
+        at: url,
+        includingPropertiesForKeys: [.isRegularFileKey],
+        options: [.skipsHiddenFiles]   // skips .DS_Store and ._* files
+    ) else { return 0 }
+
+    var count = 0
+    for case let fileURL as URL in enumerator {
+        if (try? fileURL.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true {
+            count += 1
+        }
+    }
+    return count
+}
+
 // MARK: - Media durations
 
 let mediaExtensions: Set<String> = [
@@ -911,14 +928,203 @@ func formatDuration(_ seconds: Double) -> String {
     return String(format: "%dm %02ds", m, s)
 }
 
-/// One action for everything: names, optional sizes, optional media durations.
-func copyFilenames(sizeMode: CopySizeMode, includeDurations: Bool) {
+/// Total media duration and media file count for each URL. Call from a background thread.
+func measureDurations(_ urls: [URL], ffprobe: String) -> ([Double], [Int]) {
+    var perItem = [Double](repeating: 0, count: urls.count)
+    var mediaCount = [Int](repeating: 0, count: urls.count)
+    var allFiles: [URL] = []
+    var owner: [Int] = []
+    for (i, url) in urls.enumerated() {
+        let files = mediaFiles(at: url)
+        allFiles.append(contentsOf: files)
+        owner.append(contentsOf: Array(repeating: i, count: files.count))
+    }
+
+    var durations = [Double](repeating: 0, count: allFiles.count)
+    let lock = NSLock()
+    DispatchQueue.concurrentPerform(iterations: allFiles.count) { i in
+        let d = mediaDuration(of: allFiles[i], ffprobe: ffprobe)
+        lock.lock()
+        durations[i] = d
+        lock.unlock()
+    }
+
+    for (i, d) in durations.enumerated() {
+        perItem[owner[i]] += d
+        mediaCount[owner[i]] += 1
+    }
+    return (perItem, mediaCount)
+}
+
+// MARK: - Finder comments
+//
+// Finder keeps a comment in the parent folder's .DS_Store and also copies it into an
+// extended attribute on the file itself. It displays the .DS_Store copy, so we remove
+// the extended attribute to keep the files' own metadata clean.
+
+func appleScriptEscaped(_ text: String) -> String {
+    text.replacingOccurrences(of: "\\", with: "\\\\")
+        .replacingOccurrences(of: "\"", with: "\\\"")
+}
+
+@discardableResult
+func runAppleScript(_ source: String) -> Bool {
+    var errorDict: NSDictionary?
+    guard let script = NSAppleScript(source: source) else { return false }
+    script.executeAndReturnError(&errorDict)
+    return errorDict == nil
+}
+
+func removeCommentAttribute(_ path: String) {
+    removexattr(path, "com.apple.metadata:kMDItemFinderComment", XATTR_NOFOLLOW)
+}
+
+/// Writes each comment through Finder. Returns the number that failed. Main thread only.
+func setFinderComments(_ comments: [(path: String, text: String)]) -> Int {
+    var failed = 0
+    for (path, text) in comments {
+        let ok = runAppleScript("""
+        tell application "Finder"
+            set comment of (POSIX file "\(appleScriptEscaped(path))" as alias) to "\(appleScriptEscaped(text))"
+        end tell
+        """)
+        if ok { removeCommentAttribute(path) } else { failed += 1 }
+    }
+    // Second pass in case Finder adds the attribute late
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+        comments.forEach { removeCommentAttribute($0.path) }
+    }
+    return failed
+}
+
+/// Shows the Comments column in the front List View and sorts by it. Best effort.
+func sortFinderByComments(_ sortMode: CopySortMode) {
+    let column = "column id comment column of list view options of front Finder window"
+    runAppleScript("""
+    tell application "Finder"
+        set visible of \(column) to true
+        set sort column of list view options of front Finder window to \(column)
+    end tell
+    """)
+    guard sortMode != .abc else { return }
+    let direction = sortMode == .ascending ? "normal" : "reversed"
+    runAppleScript("""
+    tell application "Finder"
+        set sort direction of \(column) to \(direction)
+    end tell
+    """)
+}
+
+/// Writes duration and/or file count into the Comments of the selected folders.
+/// Folders only, so that nothing is ever written to the user's files.
+func writeFinderComments(includeDurations: Bool, includeFileCount: Bool) {
+    let sortMode = currentSortMode()
+    let countFirst = sortMode == .fileCount
+    let useCount = includeFileCount || countFirst
+
+    guard includeDurations || useCount else {
+        showErrorAlert(title: "Nothing to Write", message: "Check Folder File Count or Media Durations in the menu first.")
+        return
+    }
+
+    var ffprobePath: String? = nil
+    if includeDurations {
+        guard let found = findFFprobe() else {
+            showErrorAlert(title: "ffprobe Not Found", message: "Media durations need ffmpeg. Install it in Terminal with:\n\nbrew install ffmpeg")
+            return
+        }
+        ffprobePath = found
+    }
+
+    guard let paths = getSelectedFolderPaths() else {
+        showErrorAlert(
+            title: "Comments Failed",
+            message: "Could not read Finder's selection. Make sure Automation access is granted: System Settings → Privacy & Security → Automation → deselectfolders → Finder."
+        )
+        return
+    }
+    guard !paths.isEmpty else {
+        showErrorAlert(title: "No Folder Selected", message: "Comments are only written to folders. Select one or more folders in Finder, then try again.")
+        return
+    }
+
+    DispatchQueue.global(qos: .userInitiated).async {
+        let urls = paths.map { URL(fileURLWithPath: $0) }
+        var perItem = [Double](repeating: 0, count: urls.count)
+        var mediaCount = [Int](repeating: 0, count: urls.count)
+        if let ffprobe = ffprobePath {
+            (perItem, mediaCount) = measureDurations(urls, ffprobe: ffprobe)
+        }
+        let fileCounts: [Int?] = useCount
+            ? urls.map { folderFileCount(of: $0) }
+            : Array(repeating: nil, count: urls.count)
+
+        // Zero-pad to the widest value so the text sorts in numeric order
+        let longest = Int((perItem.max() ?? 0).rounded())
+        let hourWidth = String(longest / 3600).count
+        let countWidth = String(fileCounts.compactMap { $0 }.max() ?? 0).count
+
+        var comments: [(path: String, text: String)] = []
+        for i in urls.indices {
+            var duration = ""
+            if mediaCount[i] > 0 {
+                let t = Int(perItem[i].rounded())
+                duration = longest >= 3600
+                    ? String(format: "%0*dh %02dm", hourWidth, t / 3600, (t % 3600) / 60)
+                    : String(format: "%02dm %02ds", t / 60, t % 60)
+            }
+            var count = ""
+            if let c = fileCounts[i] {
+                count = "(" + String(format: "%0*d", countWidth, c) + ")"
+            }
+            let parts = countFirst ? [count, duration] : [duration, count]
+            let text = parts.filter { !$0.isEmpty }.joined(separator: " ")
+            // Leave the comment alone on items with nothing to report
+            if !text.isEmpty { comments.append((paths[i], text)) }
+        }
+
+        DispatchQueue.main.async {
+            guard !comments.isEmpty else {
+                NSSound.beep()
+                return
+            }
+            let failed = setFinderComments(comments)
+            if failed > 0 {
+                showErrorAlert(title: "Comments Failed", message: "Could not write \(failed) of \(comments.count) comments.")
+                return
+            }
+            sortFinderByComments(sortMode)
+            NSSound(named: "Pop")?.play()
+        }
+    }
+}
+
+/// Empties the Comments of the selected folders. Selected files are left alone.
+func clearFinderComments() {
+    guard let paths = getSelectedFolderPaths() else {
+        showErrorAlert(title: "Clear Failed", message: "Could not read Finder's selection. Check Automation access for Finder.")
+        return
+    }
+    guard !paths.isEmpty else {
+        showErrorAlert(title: "No Folder Selected", message: "Comments are only written to folders. Select one or more folders in Finder, then try again.")
+        return
+    }
+    let failed = setFinderComments(paths.map { (path: $0, text: "") })
+    if failed > 0 {
+        showErrorAlert(title: "Clear Failed", message: "Could not clear \(failed) of \(paths.count) comments.")
+    } else {
+        NSSound(named: "Pop")?.play()
+    }
+}
+
+/// One action for everything: names, optional sizes, media durations and folder file counts.
+func copyFilenames(sizeMode: CopySizeMode, includeDurations: Bool, includeFileCount: Bool) {
     var ffprobePath: String? = nil
     if includeDurations {
         guard let found = findFFprobe() else {
             showErrorAlert(
                 title: "ffprobe Not Found",
-                message: "Media durations need ffmpeg. Install it in Terminal with:\n\nbrew install ffmpeg\n\nOr choose \"No Media Durations\" in the menu."
+                message: "Media durations need ffmpeg. Install it in Terminal with:\n\nbrew install ffmpeg\n\nOr uncheck \"Media Durations\" in the menu."
             )
             return
         }
@@ -949,34 +1155,21 @@ func copyFilenames(sizeMode: CopySizeMode, includeDurations: Bool) {
         var mediaCount = [Int](repeating: 0, count: urls.count)
 
         if let ffprobe = ffprobePath {
-            var allFiles: [URL] = []
-            var owner: [Int] = []
-            for (i, url) in urls.enumerated() {
-                let files = mediaFiles(at: url)
-                allFiles.append(contentsOf: files)
-                owner.append(contentsOf: Array(repeating: i, count: files.count))
-            }
-
-            var durations = [Double](repeating: 0, count: allFiles.count)
-            let lock = NSLock()
-            DispatchQueue.concurrentPerform(iterations: allFiles.count) { i in
-                let d = mediaDuration(of: allFiles[i], ffprobe: ffprobe)
-                lock.lock()
-                durations[i] = d
-                lock.unlock()
-            }
-
-            for (i, d) in durations.enumerated() {
-                perItem[owner[i]] += d
-                mediaCount[owner[i]] += 1
-            }
+            (perItem, mediaCount) = measureDurations(urls, ffprobe: ffprobe)
         }
 
         // Sizes: needed for display, or for sorting by size when durations are off
-        let needSizes = sizeMode != .none || (!includeDurations && sortMode != .abc)
+        let sortsByValue = sortMode == .descending || sortMode == .ascending
+        let needSizes = sizeMode != .none || (!includeDurations && sortsByValue)
         var sizes = [UInt64](repeating: 0, count: urls.count)
         if needSizes {
             sizes = urls.map { totalSize(of: $0) }
+        }
+
+        // Folder file counts (nil for loose files)
+        var fileCounts = [Int?](repeating: nil, count: urls.count)
+        if includeFileCount || sortMode == .fileCount {
+            fileCounts = urls.map { folderFileCount(of: $0) }
         }
 
         let decimal = (sizeMode == .decimal)
@@ -984,7 +1177,12 @@ func copyFilenames(sizeMode: CopySizeMode, includeDurations: Bool) {
         var order = Array(urls.indices)   // already in name order
         if sortMode != .abc {
             order.sort { a, b in
-                if includeDurations {
+                if sortMode == .fileCount {
+                    // Most files first; loose files go after all folders
+                    let countA = fileCounts[a] ?? -1
+                    let countB = fileCounts[b] ?? -1
+                    if countA != countB { return countA > countB }
+                } else if includeDurations {
                     if perItem[a] != perItem[b] {
                         return sortMode == .descending ? perItem[a] > perItem[b] : perItem[a] < perItem[b]
                     }
@@ -1011,7 +1209,11 @@ func copyFilenames(sizeMode: CopySizeMode, includeDurations: Bool) {
                 // size name
                 parts = [sizeText, name]
             }
-            lines.append(parts.filter { !$0.isEmpty }.joined(separator: " "))
+            var line = parts.filter { !$0.isEmpty }.joined(separator: " ")
+            if includeFileCount, let count = fileCounts[i] {
+                line += " (\(count))"
+            }
+            lines.append(line)
         }
 
         // Total line (skipped when there is nothing to total)
@@ -1025,6 +1227,10 @@ func copyFilenames(sizeMode: CopySizeMode, includeDurations: Bool) {
         if includeDurations {
             totalParts.append(formatDuration(perItem.reduce(0, +)))
         }
+        if includeFileCount {
+            // Files inside selected folders, plus selected loose files
+            totalParts.append("(\(fileCounts.reduce(0) { $0 + ($1 ?? 1) }))")
+        }
         if !totalParts.isEmpty {
             lines.append("Total " + totalParts.joined(separator: " "))
         }
@@ -1034,83 +1240,6 @@ func copyFilenames(sizeMode: CopySizeMode, includeDurations: Bool) {
         DispatchQueue.main.async {
             deliverOutput(text, baseName: "filenames")
         }
-    }
-}
-
-// MARK: - New empty text file
-
-/// Folder of the front Finder window, or the Desktop if no window is open.
-func getFrontFinderFolderPath() -> String? {
-    let script = """
-    tell application "Finder"
-        try
-            return POSIX path of (target of front Finder window as alias)
-        on error
-            return POSIX path of (path to desktop folder)
-        end try
-    end tell
-    """
-    guard let appleScript = NSAppleScript(source: script) else { return nil }
-    var errorDict: NSDictionary?
-    let result = appleScript.executeAndReturnError(&errorDict)
-    if errorDict != nil { return nil }
-    return result.stringValue
-}
-
-func selectInFinder(_ url: URL) {
-    let escaped = url.path
-        .replacingOccurrences(of: "\\", with: "\\\\")
-        .replacingOccurrences(of: "\"", with: "\\\"")
-    let script = """
-    tell application "Finder"
-        activate
-        select (POSIX file "\(escaped)" as alias)
-    end tell
-    """
-    var errorDict: NSDictionary?
-    NSAppleScript(source: script)?.executeAndReturnError(&errorDict)
-}
-
-/// Presses Return with no modifiers (Finder treats Return on a selected item as Rename).
-func pressReturnKey() {
-    let src = CGEventSource(stateID: .hidSystemState)
-    for down in [true, false] {
-        let event = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(kVK_Return), keyDown: down)
-        event?.flags = []   // don't inherit ⌃⇧ from the hotkey that's still held
-        event?.post(tap: .cghidEventTap)
-    }
-}
-
-func createNewTextFile() {
-    guard let folderPath = getFrontFinderFolderPath() else {
-        showErrorAlert(
-            title: "New File Failed",
-            message: "Could not read Finder's window. Make sure Automation access is granted: System Settings → Privacy & Security → Automation → deselectfolders → Finder."
-        )
-        return
-    }
-
-    let folderURL = URL(fileURLWithPath: folderPath, isDirectory: true)
-    let fm = FileManager.default
-
-    // untitled.txt, then untitled 2.txt, untitled 3.txt ...
-    var fileURL = folderURL.appendingPathComponent("untitled.txt")
-    var n = 2
-    while fm.fileExists(atPath: fileURL.path) {
-        fileURL = folderURL.appendingPathComponent("untitled \(n).txt")
-        n += 1
-    }
-
-    guard fm.createFile(atPath: fileURL.path, contents: Data(), attributes: nil) else {
-        showErrorAlert(title: "New File Failed", message: "Could not create a file in \(folderURL.lastPathComponent). Check that you have write permission there.")
-        return
-    }
-
-    selectInFinder(fileURL)
-
-    // Give Finder a moment to come forward and select the file, then start rename
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-        pressReturnKey()
     }
 }
 
@@ -1237,7 +1366,7 @@ func findAllOutlines(in element: AXUIElement, results: inout [AXUIElement]) {
 // MARK: - Preferences for the Copy Filenames action
 
 enum CopySortMode: String {
-    case abc, descending, ascending
+    case abc, descending, ascending, fileCount
 }
 
 enum CopySizeMode: String {
@@ -1250,6 +1379,10 @@ func currentSizeMode() -> CopySizeMode {
 
 func currentIncludeDurations() -> Bool {
     UserDefaults.standard.bool(forKey: "copyDurations")
+}
+
+func currentIncludeFileCount() -> Bool {
+    UserDefaults.standard.bool(forKey: "copyFileCount")
 }
 
 // MARK: - Output delivery (clipboard + optional TextEdit)
