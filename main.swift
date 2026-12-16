@@ -27,6 +27,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     let extensionsKey = "deselectExtensions"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        setupEditMenu()
         setupStatusItem()
         registerHotKeys()
     }
@@ -39,6 +40,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if let ref = hotKeyRefCopyNames {UnregisterEventHotKey(ref)}
     }
 
+
+    /// Never visible (menu bar app), but makes ⌘X ⌘C ⌘V ⌘A work in text fields.
+    func setupEditMenu() {
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(NSMenuItem(title: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
+        editMenu.addItem(NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
+        editMenu.addItem(NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
+        editMenu.addItem(NSMenuItem(title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
+
+        let editItem = NSMenuItem()
+        editItem.submenu = editMenu
+        let mainMenu = NSMenu()
+        mainMenu.addItem(editItem)
+        NSApp.mainMenu = mainMenu
+    }
 
     func setupStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -60,7 +76,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(NSMenuItem(title: "Deselect Folders  ⌃⇧↑", action: #selector(runDeselectFolders), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Select by Extension  ⌃⇧↓", action: #selector(runSelectExtensions), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Invert Selection  ⌃⇧←", action: #selector(runInvertSelection), keyEquivalent: ""))
-        menu.addItem(NSMenuItem(title: "Edit Extensions…", action: #selector(editExtensions), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Edit Extensions & Output Replace…", action: #selector(editExtensions), keyEquivalent: ""))
         menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: "Zip Selected Folders (no hidden Mac files) ⌃⇧→", action: #selector(runZipFolder), keyEquivalent: ""))
         menu.addItem(NSMenuItem.separator())
@@ -396,16 +412,59 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func editExtensions() {
         let alert = NSAlert()
-        alert.messageText = "File Extensions to Select"
-        alert.informativeText = "Comma-separated, no dots (e.g. jpg, pdf, png)"
-        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-        input.stringValue = defaults.string(forKey: extensionsKey) ?? "jpg, pdf"
-        alert.accessoryView = input
+        alert.messageText = "Extensions & Output Replace"
+        alert.informativeText = "Replacements apply to Copy Filenames output, top to bottom. Case-sensitive. * matches any text, ^ is line start, $ is line end. Leave Replace empty to delete."
+
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 360, height: 176))
+        func addLabel(_ text: String, x: CGFloat, y: CGFloat, width: CGFloat) {
+            let label = NSTextField(labelWithString: text)
+            label.frame = NSRect(x: x, y: y, width: width, height: 17)
+            view.addSubview(label)
+        }
+        func addField(_ value: String, x: CGFloat, y: CGFloat, width: CGFloat) -> NSTextField {
+            let field = NSTextField(frame: NSRect(x: x, y: y, width: width, height: 24))
+            field.stringValue = value
+            field.usesSingleLineMode = true
+            field.cell?.isScrollable = true
+            view.addSubview(field)
+            return field
+        }
+
+        addLabel("Extensions to select (comma-separated, no dots)", x: 0, y: 156, width: 360)
+        let input = addField(defaults.string(forKey: extensionsKey) ?? "jpg, pdf", x: 0, y: 128, width: 360)
+
+        addLabel("Find", x: 0, y: 96, width: 175)
+        addLabel("Replace with", x: 185, y: 96, width: 175)
+
+        let saved = savedReplacements()
+        var rows: [(find: NSTextField, replace: NSTextField)] = []
+        for i in 0..<replacementRowCount {
+            let y = CGFloat(64 - i * 30)
+            let pair = i < saved.count ? saved[i] : (find: "", replace: "")
+            let find = addField(pair.find, x: 0, y: y, width: 175)
+            let replace = addField(pair.replace, x: 185, y: y, width: 175)
+            rows.append((find, replace))
+        }
+
+        alert.accessoryView = view
         alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: "Cancel")
 
+        // Tab moves through the fields in reading order
+        let fields = [input] + rows.flatMap { [$0.find, $0.replace] }
+        for (field, next) in zip(fields, fields.dropFirst()) {
+            field.nextKeyView = next
+        }
+        fields.last?.nextKeyView = input
+
+        NSApp.activate(ignoringOtherApps: true)
+        alert.layout()
+        alert.window.initialFirstResponder = input
+
         if alert.runModal() == .alertFirstButtonReturn {
             saveExtensions(input.stringValue)
+            // Not trimmed: leading and trailing spaces can be part of the search
+            saveReplacements(rows.map { (find: $0.find.stringValue, replace: $0.replace.stringValue) })
         }
     }
 
@@ -1235,7 +1294,7 @@ func copyFilenames(sizeMode: CopySizeMode, includeDurations: Bool, includeFileCo
             lines.append("Total " + totalParts.joined(separator: " "))
         }
 
-        let text = lines.joined(separator: "\n")
+        let text = applyReplacements(lines.joined(separator: "\n"))
 
         DispatchQueue.main.async {
             deliverOutput(text, baseName: "filenames")
@@ -1383,6 +1442,56 @@ func currentIncludeDurations() -> Bool {
 
 func currentIncludeFileCount() -> Bool {
     UserDefaults.standard.bool(forKey: "copyFileCount")
+}
+
+// MARK: - Output search and replace
+
+let replacementRowCount = 3
+let replacementsKey = "outputReplacements"
+
+func savedReplacements() -> [(find: String, replace: String)] {
+    let raw = UserDefaults.standard.array(forKey: replacementsKey) as? [[String]] ?? []
+    return raw.compactMap { $0.count == 2 ? (find: $0[0], replace: $0[1]) : nil }
+}
+
+func saveReplacements(_ pairs: [(find: String, replace: String)]) {
+    UserDefaults.standard.set(pairs.map { [$0.find, $0.replace] }, forKey: replacementsKey)
+}
+
+/// Replacements applied in row order; rows with an empty Find are skipped.
+/// Special characters in Find, everything else is plain text:
+///   *  any text on the same line: as little as possible, or the rest of the line when it ends the search
+///   ^  as the first character: start of a line
+///   $  as the last character: end of a line
+func applyReplacements(_ text: String) -> String {
+    savedReplacements().reduce(text) { result, pair in
+        var find = pair.find
+        guard !find.isEmpty else { return result }
+
+        let atStart = find.hasPrefix("^")
+        if atStart { find.removeFirst() }
+        let atEnd = find.hasSuffix("$")
+        if atEnd { find.removeLast() }
+
+        guard atStart || atEnd || find.contains("*") else {
+            return result.replacingOccurrences(of: find, with: pair.replace, options: .literal)
+        }
+
+        // Escape everything between the asterisks so it stays plain text
+        var body = find
+            .components(separatedBy: "*")
+            .map { NSRegularExpression.escapedPattern(for: $0) }
+            .joined(separator: ".*?")
+        if find.hasSuffix("*") { body.removeLast() }   // trailing .*? becomes .*
+
+        // (?m) makes ^ and $ apply to each line rather than the whole output
+        let pattern = "(?m)" + (atStart ? "^" : "") + body + (atEnd ? "$" : "")
+
+        return result.replacingOccurrences(
+            of: pattern,
+            with: NSRegularExpression.escapedTemplate(for: pair.replace),
+            options: .regularExpression)
+    }
 }
 
 // MARK: - Output delivery (clipboard + optional TextEdit)

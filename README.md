@@ -19,7 +19,17 @@ Menu only:
 - Write Selected Folders to Finder Comments — puts media duration and/or file count in the Comments column so Finder can sort by it. Folders only: selected files are never written to. Replaces existing comments on the selected folders. Comments are kept in `.DS_Store`; the copy on the folder itself is removed.
 - Clear Selected Folders Finder Comments — empties the comments on the selected folders
 
-Edit the extension list from the menu bar icon → "Edit Extensions…"
+Edit the extension list from the menu bar icon → "Edit Extensions & Output Replace…"
+
+The same window has three find/replace rows that trim the Copy Filenames output (case-sensitive, applied top to bottom). `*` matches any text on a line: as little as possible, or the rest of the line when it ends the search. `^` as the first character means start of line, and `$` as the last character means end of line. For example:
+
+| Find | Replace with |
+| --- | --- |
+| `Quran Arabic - (` | |
+| `) Verse by Verse*` | |
+
+turns `26h 29m Quran Arabic - (Arif Abdullah Al-Ashi) Verse by Verse`
+into `26h 29m Arif Abdullah Al-Ashi`.
 
 scripts to copy to clipboard to paste into Terminal
 System Info (copy) = report opens in TextEdit
