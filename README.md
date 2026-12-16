@@ -27,7 +27,7 @@ The same window has three find/replace rows that trim the Copy Filenames output 
 
 turns `26h 29m Quran Arabic - (Arif Abdullah Al-Ashi) Verse by Verse`
 
-into `26h 29m Arif Abdullah Al-Ashi`.
+into `26h 29m Arif Abdullah Al-Ashi`
 
 scripts to copy to clipboard to paste into Terminal
 System Info (copy) = report opens in TextEdit
