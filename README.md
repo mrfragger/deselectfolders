@@ -23,12 +23,10 @@ Edit the extension list from the menu bar icon → "Edit Extensions & Output Rep
 
 The same window has three find/replace rows that trim the Copy Filenames output (case-sensitive, applied top to bottom). `*` matches any text on a line: as little as possible, or the rest of the line when it ends the search. `^` as the first character means start of line, and `$` as the last character means end of line. For example:
 
-| Find | Replace with |
-| --- | --- |
-| `Quran Arabic - (` | |
-| `) Verse by Verse*` | |
+![](images/editextensions.jpg)
 
 turns `26h 29m Quran Arabic - (Arif Abdullah Al-Ashi) Verse by Verse`
+
 into `26h 29m Arif Abdullah Al-Ashi`.
 
 scripts to copy to clipboard to paste into Terminal
